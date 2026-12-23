@@ -1,6 +1,6 @@
 # Morphon
 
-**Morphon** is a minimal, standalone, transformation-first semantic kernel.
+**Morphon** is a minimal, standalone, transformation-first semantic kernel. Thanks, Rudolf Steiner.
 
 It provides a small foundation for recording transformations, deriving concepts from observed activity, and relating those concepts within an explicit shared context.
 
