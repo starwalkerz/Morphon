@@ -5,7 +5,8 @@ Context is the shared environment in which:
 - activities are recorded;
 - crystallizations emerge under declared observations;
 - crystallizations participate in typed relations;
-- relational properties can be inspected.
+- relational properties can be inspected;
+- activities can be routed to compatible semantic contexts.
 
 Context is not merely a numerical coordinate space.
 """
@@ -55,6 +56,14 @@ class Context:
                 "context must declare at least one observation"
             )
 
+        if any(
+            not isinstance(observation, str) or not observation.strip()
+            for observation in observations
+        ):
+            raise MorphonError(
+                "observation names must be non-empty strings"
+            )
+
         if len(observations) != len(set(observations)):
             raise MorphonError(
                 "context observations must be unique"
@@ -71,11 +80,6 @@ class Context:
         }
 
         for observation in observations:
-            if not isinstance(observation, str) or not observation.strip():
-                raise MorphonError(
-                    "observation names must be non-empty strings"
-                )
-
             if observation in supported:
                 continue
 
@@ -91,6 +95,14 @@ class Context:
             )
 
         object.__setattr__(self, "observations", observations)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the context definition."""
+        return {
+            "context_id": self.context_id,
+            "observations": list(self.observations),
+            "substrate": self.substrate,
+        }
 
 
 class SharedContext:
@@ -263,6 +275,7 @@ class SharedContext:
         }
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the complete shared context."""
         return {
             "context": self.context.to_dict(),
             "activities": [
@@ -271,3 +284,118 @@ class SharedContext:
             ],
             "topology": self.topology.to_dict(),
         }
+
+
+class ContextRouter:
+    """Route activities to contexts with compatible observation regimes.
+
+    A context is compatible when every observation it declares is available
+    and non-null in the incoming activity.
+
+    Routing is deterministic and does not infer missing information,
+    calculate probabilities, or arbitrarily resolve ambiguity.
+
+    Multiple contexts may be compatible with the same activity.
+    """
+
+    def __init__(
+        self,
+        contexts: Sequence[SharedContext] = (),
+    ) -> None:
+        self._contexts: dict[str, SharedContext] = {}
+
+        for context in contexts:
+            self.register(context)
+
+    @property
+    def contexts(self) -> tuple[SharedContext, ...]:
+        """Return registered contexts in deterministic identifier order."""
+        return tuple(
+            self._contexts[key]
+            for key in sorted(self._contexts)
+        )
+
+    def register(self, context: SharedContext) -> SharedContext:
+        """Register a shared context.
+
+        Registering the same instance again is harmless. A different
+        instance with an existing context identifier is rejected.
+        """
+        if not isinstance(context, SharedContext):
+            raise TypeError(
+                "context must be a SharedContext instance"
+            )
+
+        existing = self._contexts.get(context.context_id)
+
+        if existing is not None and existing is not context:
+            raise MorphonError(
+                f"context identifier already registered: "
+                f"{context.context_id}"
+            )
+
+        self._contexts[context.context_id] = context
+
+        return context
+
+    @staticmethod
+    def is_compatible(
+        activity: Activity,
+        context: SharedContext,
+    ) -> bool:
+        """Check whether an activity satisfies a context's observations.
+
+        Every declared observation must resolve to a non-null value.
+
+        Zero, False, and empty strings remain valid observed values.
+        Missing or explicitly null attributes are not considered available.
+        """
+        if not isinstance(activity, Activity):
+            raise TypeError("activity must be an Activity instance")
+
+        if not isinstance(context, SharedContext):
+            raise TypeError("context must be a SharedContext instance")
+
+        return all(
+            activity.observe(observation) is not None
+            for observation in context.observations
+        )
+
+    def route(
+        self,
+        activity: Activity,
+    ) -> tuple[SharedContext, ...]:
+        """Return every context compatible with an incoming activity.
+
+        An empty tuple means no registered context currently satisfies
+        the activity's observation requirements.
+
+        Multiple returned contexts represent unresolved ambiguity.
+        """
+        if not isinstance(activity, Activity):
+            raise TypeError("activity must be an Activity instance")
+
+        return tuple(
+            context
+            for context in self.contexts
+            if self.is_compatible(activity, context)
+        )
+
+    def project(
+        self,
+        activity: Activity,
+    ) -> tuple[SharedContext, ...]:
+        """Record the same activity in every compatible context.
+
+        The original Activity object is preserved. No copies, mutations,
+        crystallizations, or contextual interpretations are performed here.
+
+        Each receiving context can subsequently crystallize the activity
+        under its own observation regime.
+        """
+        candidates = self.route(activity)
+
+        for context in candidates:
+            context.add_activity(activity)
+
+        return candidates
